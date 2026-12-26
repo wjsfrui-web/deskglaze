@@ -311,6 +311,18 @@ impl Popup {
         p.x >= s.x && p.x < s.x + s.w && p.y >= s.y && p.y < s.y + s.h + 12
     }
     fn hit(&self) -> Option<usize> { self.hits.iter().rposition(|h| h.0.has(self.mouse.0, self.mouse.1)) }
+    pub fn pan_ratio(&self, (x, y): (f32, f32)) -> Option<f32> {
+        if self.max <= 0.0 || !matches!(self.kind, Kind::Settings) { return None; }
+        for (r, a) in self.hits.iter().rev() {
+            if !r.has(x, y) { continue; }
+            match a {
+                Act::Pan(k) => return Some(*k),
+                Act::Slide(_) | Act::PlugSlide(_) | Act::UiSlide(_) | Act::PlugGrip(_) | Act::ModGrip(_) | Act::WinSize(_) | Act::WinMove => return None,
+                _ => {}
+            }
+        }
+        None
+    }
     pub fn cancel_pan(&mut self) { self.pan = None; }
     pub fn unfind(&mut self) { self.find.clear(); self.found.clear(); self.finding = false; self.sel = 0; }
     pub fn hit_act(&self) -> Option<Act> { self.hit().map(|i| self.hits[i].1.clone()) }
@@ -1469,14 +1481,11 @@ impl App {
                 }
             }
             // 滑块、排序手柄和窗口边框优先，普通按钮上也允许起滑
-            if b == 0 && matches!(p.kind, Kind::Settings) && p.max > 0.0 && p.drag.is_none() {
-                if let Some(ratio) = p.hits.iter().rev().find_map(|(r, a)| match a {
-                    Act::Pan(k) if r.has(p.mouse.0, p.mouse.1) => Some(*k),
-                    _ => None,
-                }) {
+            if b == 0 && p.drag.is_none() {
+                if let Some(ratio) = p.pan_ratio(p.mouse) {
                     self.glide.wheel.set(None);
                     p.pan = Some(Pan { y: p.mouse.1, start: p.scroll, ratio, active: ratio > 0.0 });
-                    unsafe { SetCapture(p.surf.hwnd); }
+                    if crate::PAN_POINTER.get().is_none() { unsafe { SetCapture(p.surf.hwnd); } }
                 }
             }
         }
@@ -1509,7 +1518,7 @@ impl App {
         (p.glance, p.glancing) = (None, 0);
         if b == 0 {
             if let Some(mut pan) = p.pan.take() {
-                unsafe { let _ = ReleaseCapture(); }
+                if crate::PAN_POINTER.get().is_none() { unsafe { let _ = ReleaseCapture(); } }
                 if let Some(scroll) = pan.update(p.mouse.1, p.max) {
                     p.scroll = scroll;
                     return self.draw_pop();
