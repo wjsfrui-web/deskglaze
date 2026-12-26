@@ -162,6 +162,7 @@ pub enum Ev {
 }
 
 thread_local! {
+    static PAN_POINTER: std::cell::Cell<Option<(isize, u16)>> = const { std::cell::Cell::new(None) };
     static APP: RefCell<Option<app::App>> = const { RefCell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static MSGS: RefCell<(u32, u32)> = const { RefCell::new((0, 0)) };
@@ -181,6 +182,33 @@ unsafe extern "system" fn surf_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
     let id = h.0 as isize;
     let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
     match m {
+        // 只接管在设置滚动区起笔的主触点。指针自带捕获，处理后不再让系统合成鼠标消息
+        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+            let key = (id, wp.0 as u16);
+            let flags = (wp.0 >> 16) as u32;
+            let mut pt = POINT { x, y };
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
+            let (x, y) = (pt.x, pt.y);
+            if m == WM_POINTERDOWN {
+                let left = POINTER_MESSAGE_FLAG_PRIMARY | POINTER_MESSAGE_FLAG_FIRSTBUTTON;
+                if flags & left != left || PAN_POINTER.get().is_some() || !APP.with(|app| {
+                    let Ok(app) = app.try_borrow() else { return false };
+                    app.as_ref().and_then(|a| a.prefs.as_ref()).is_some_and(|p| p.surf.hwnd == h && p.pan_ratio(p.surf.to_logical(x, y)).is_some())
+                }) { return DefWindowProcW(h, m, wp, lp); }
+                PAN_POINTER.set(Some(key));
+                emit(Ev::Down(id, 0, x, y));
+            } else if PAN_POINTER.get() != Some(key) {
+                return DefWindowProcW(h, m, wp, lp);
+            } else if m == WM_POINTERCAPTURECHANGED || flags & POINTER_MESSAGE_FLAG_CANCELED != 0 {
+                PAN_POINTER.set(None);
+                emit(Ev::Cancel(id));
+            } else if m == WM_POINTERUP {
+                emit(Ev::Up(id, 0, x, y));
+                PAN_POINTER.set(None);
+            } else {
+                emit(Ev::Move(id, x, y));
+            }
+        }
         WM_MOUSEMOVE => {
             let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut t);
@@ -221,7 +249,10 @@ unsafe extern "system" fn surf_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             DragFinish(d);
             emit(Ev::Drop(id, v, p.x, p.y));
         }
-        WM_DESTROY => { let _ = windows::Win32::System::Ole::RevokeDragDrop(h); }
+        WM_DESTROY => {
+            if PAN_POINTER.get().is_some_and(|k| k.0 == id) { PAN_POINTER.set(None); }
+            let _ = windows::Win32::System::Ole::RevokeDragDrop(h);
+        }
         _ => return DefWindowProcW(h, m, wp, lp),
     }
     LRESULT(0)
