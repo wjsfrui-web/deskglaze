@@ -67,6 +67,12 @@ pub enum Act {
     /** 某块屏上的顶栏（假）/ Dock（真） */ Screen(String, bool), /** 托盘、灵动岛、通知放在哪块屏 */ Home(String),
 }
 
+impl Act {
+    fn draggable(&self) -> bool {
+        matches!(self, Act::Vol | Act::Bright | Act::CtlSlide(_) | Act::Slide(_) | Act::PlugSlide(_) | Act::UiSlide(_) | Act::PlugGrip(_) | Act::ModGrip(_) | Act::WinMove | Act::WinSize(_))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Mi { text: String, hint: String, act: Act, check: bool, on: bool, kind: u8 }
 pub fn mi(t: &str, a: Act) -> Mi { Mi { text: t.into(), hint: String::new(), act: a, check: false, on: true, kind: 0 } }
@@ -317,7 +323,7 @@ impl Popup {
             if !r.has(x, y) { continue; }
             match a {
                 Act::Pan(k) => return Some(*k),
-                Act::Slide(_) | Act::PlugSlide(_) | Act::UiSlide(_) | Act::PlugGrip(_) | Act::ModGrip(_) | Act::WinSize(_) | Act::WinMove => return None,
+                a if a.draggable() => return None,
                 _ => {}
             }
         }
@@ -1466,7 +1472,7 @@ impl App {
                             }
                         }
                     }
-                } else if b == 0 && matches!(a, Act::Vol | Act::Bright | Act::CtlSlide(_) | Act::Slide(_) | Act::PlugSlide(_) | Act::UiSlide(_) | Act::PlugGrip(_) | Act::ModGrip(_) | Act::WinMove | Act::WinSize(_)) {
+                } else if b == 0 && a.draggable() {
                     let mut c = POINT::default();
                     unsafe { let _ = GetCursorPos(&mut c); }
                     p.grab = (c.x - p.surf.x, c.y - p.surf.y);
@@ -1477,7 +1483,7 @@ impl App {
                     if let Act::ModGrip(m) = &a { p.carry = Some(crate::glide::Carry::new(&crate::settings::mod_key(*m), p.mouse)); p.base = R::new(p.mouse.0, p.mouse.1, 0.0, 0.0); }
                     p.drag = Some((r, a));
                     unsafe { SetCapture(p.surf.hwnd); }
-                    self.on_move(h, x, y);
+                    return self.on_move(h, x, y);
                 }
             }
             // 滑块、排序手柄和窗口边框优先，普通按钮上也允许起滑
