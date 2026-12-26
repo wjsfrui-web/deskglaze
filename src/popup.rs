@@ -60,7 +60,7 @@ pub enum Act {
     Tab(usize), Pick(&'static str, u8), Accent(u32), Preset(usize), ClockFmt(&'static str), AppsKey(&'static str), Place(u8, usize), /** 按住顶栏模块拖动 */ ModGrip(u8),
     Plug(String), PlugRun(String), /** 插件菜单里交给脚本的动作 */ PlugAct(String, String), /** 复制文字 */ Copy(String), /** 点了控制中心里的插件 */ PlugCtl(String), /** 拖它的滑块 */ CtlSlide(String), PlugReload, PlugDir, PickIcon(String), ClearIcon(String), Reload,
     /// 设置窗口：0 关闭 1 最小化 2 最大化；拖边调大小（1 左 2 右 4 上 8 下）；小节；搜索结果
-    Win(u8), WinMove, WinSize(u8), Sec(usize), Jump(usize), FindClear, /** 在线更新：0 检查 1 下载 2 安装 */ Update(u8), /** 反馈问题，见 feedback.rs */ Bug(u8),
+    Win(u8), WinMove, WinSize(u8), Pan(f32), Sec(usize), Jump(usize), FindClear, /** 在线更新：0 检查 1 下载 2 安装 */ Update(u8), /** 反馈问题，见 feedback.rs */ Bug(u8),
     /// 打开设置的某一页；控制中心模块开关、排序、恢复；应用面板样式；倒计时等灵动岛操作
     Goto(usize), Ctl(u8), CtlMove(u8, i32), CtlReset, Monitor, /** 方案：(第几个, 是否保存) */ Slot(u8, bool), AppsView(u8), AppsViews, AppsSort(u8), AppsSortMenu, Layout(usize), IconDir, IconReset, Isle(crate::island::Do),
     /** 面板里的动作 */ Ui(String), /** 开关、分段：(动作, 新的值) */ UiSet(String, String), /** 滑块 */ UiSlide(String), /** 画布：(动作, 位置, 倍数) */ UiAt(String, R, f32), /** 点了插件的提醒 */ PlugOpen(String), /** 插件前移 / 后移 */ PlugShift(String, i32), /** 按住拖动，给插件排序 */ PlugGrip(String), /** 允许 / 不许上灵动岛 */ IsleAllow(String), /** 岛上的活动前移 / 后移 */ IsleShift(String, i32), PlugPage(String), PlugSet(String, String), PlugSlide(String), PlugFocus(String), PlugReset, StoreGet(String), StoreList, /** 商店里选分类 */ StoreTab(String), /** 插件页只看哪一类 */ PlugKind(String), StoreClear, PlugDrop(String),
@@ -153,6 +153,22 @@ pub fn valid_thumb_size(cx: i32, cy: i32, iconic: bool) -> bool {
     cx > 0 && cy > 0 && (!iconic || cx > 200 || cy > 48)
 }
 
+struct Pan {
+    y: f32,
+    start: f32,
+    ratio: f32,
+    active: bool,
+}
+
+impl Pan {
+    // 内容跟手移动，滚动条按行程折算。越过阈值后即使划回原处也不再算点击
+    fn update(&mut self, y: f32, max: f32) -> Option<f32> {
+        let dy = y - self.y;
+        self.active |= dy.abs() >= 6.0;
+        self.active.then(|| (self.start + dy * self.ratio).clamp(0.0, max))
+    }
+}
+
 pub struct Popup {
     pub kind: Kind,
     pub surf: Surface,
@@ -165,6 +181,7 @@ pub struct Popup {
     pub query: String,
     pub month: i32,
     pub drag: Option<(R, Act)>,
+    pan: Option<Pan>,
     /// 插件的滑块：现在拖到哪；上次告诉插件的时间和值
     pub slid: Option<f32>, pub sent: Option<(std::time::Instant, String)>,
     /// 设置列表里正在拖动排序，或松手后还没停稳
@@ -217,7 +234,7 @@ impl Drop for Popup {
 }
 impl Popup {
     pub fn new(kind: Kind, surf: Surface, at: At) -> Popup {
-        Popup { kind, surf, at, hits: vec![], mouse: (-1.0, -1.0), scroll: 0.0, tab: 0, max: 0.0, glance: None, glancing: 0, pull: None, query: String::new(), month: 0, drag: None, slid: None, sent: None, carry: None, apps_drag: None, apps_drag_cancel: false, tip_key: String::new(), tip_ready: false, sel_all: false, child: None, child_at: None, thumbs: vec![], fade: crate::fade::Fade::new(), sel: 0, page: None, pick: 0, shop: String::new(), plug: String::new(), focus: None, min: false, zoom: false, grab: (0, 0), back: at, sec: 0, find: String::new(), found: vec![], finding: false, base: R::new(0.0, 0.0, 0.0, 0.0), from: 0 }
+        Popup { kind, surf, at, hits: vec![], mouse: (-1.0, -1.0), scroll: 0.0, tab: 0, max: 0.0, glance: None, glancing: 0, pull: None, query: String::new(), month: 0, drag: None, pan: None, slid: None, sent: None, carry: None, apps_drag: None, apps_drag_cancel: false, tip_key: String::new(), tip_ready: false, sel_all: false, child: None, child_at: None, thumbs: vec![], fade: crate::fade::Fade::new(), sel: 0, page: None, pick: 0, shop: String::new(), plug: String::new(), focus: None, min: false, zoom: false, grab: (0, 0), back: at, sec: 0, find: String::new(), found: vec![], finding: false, base: R::new(0.0, 0.0, 0.0, 0.0), from: 0 }
     }
     /// 打开、关闭动画还没走完（含级联子菜单）
     pub fn fading(&self) -> bool { self.fade.moving() || self.child.as_deref().is_some_and(|c| c.fading()) }
@@ -294,6 +311,7 @@ impl Popup {
         p.x >= s.x && p.x < s.x + s.w && p.y >= s.y && p.y < s.y + s.h + 12
     }
     fn hit(&self) -> Option<usize> { self.hits.iter().rposition(|h| h.0.has(self.mouse.0, self.mouse.1)) }
+    pub fn cancel_pan(&mut self) { self.pan = None; }
     pub fn unfind(&mut self) { self.find.clear(); self.found.clear(); self.finding = false; self.sel = 0; }
     pub fn hit_act(&self) -> Option<Act> { self.hit().map(|i| self.hits[i].1.clone()) }
 }
@@ -1263,6 +1281,14 @@ impl App {
         let toast = self.is_toast(h);
         let Some(p) = (if toast { self.toast.as_mut() } else if self.is_pop(h) { self.pop.as_mut() } else { None }) else { return };
         let m = p.surf.to_logical(x, y);
+        if let Some(pan) = &mut p.pan {
+            p.mouse = m;
+            if let Some(scroll) = pan.update(m.1, p.max) {
+                p.scroll = scroll;
+                self.draw_pop();
+            }
+            return;
+        }
         if p.pull.is_some() { p.mouse = m; return self.pull_move(x, y); }
         if !toast && matches!(p.kind, Kind::Apps) && p.apps_drag.is_some() {
             p.mouse = m;
@@ -1442,6 +1468,17 @@ impl App {
                     self.on_move(h, x, y);
                 }
             }
+            // 滑块、排序手柄和窗口边框优先，普通按钮上也允许起滑
+            if b == 0 && matches!(p.kind, Kind::Settings) && p.max > 0.0 && p.drag.is_none() {
+                if let Some(ratio) = p.hits.iter().rev().find_map(|(r, a)| match a {
+                    Act::Pan(k) if r.has(p.mouse.0, p.mouse.1) => Some(*k),
+                    _ => None,
+                }) {
+                    self.glide.wheel.set(None);
+                    p.pan = Some(Pan { y: p.mouse.1, start: p.scroll, ratio, active: ratio > 0.0 });
+                    unsafe { SetCapture(p.surf.hwnd); }
+                }
+            }
         }
         if clear_tip { self.untimer(T_APPS_TIP); }
         if let Some((group, target, rows, ic, rect, m)) = item_drag {
@@ -1470,6 +1507,15 @@ impl App {
         let Some(p) = (if toast { self.toast.as_mut() } else if self.is_pop(h) { self.pop.as_mut() } else { None }) else { return };
         p.mouse = p.surf.to_logical(x, y);
         (p.glance, p.glancing) = (None, 0);
+        if b == 0 {
+            if let Some(mut pan) = p.pan.take() {
+                unsafe { let _ = ReleaseCapture(); }
+                if let Some(scroll) = pan.update(p.mouse.1, p.max) {
+                    p.scroll = scroll;
+                    return self.draw_pop();
+                }
+            }
+        }
         if let Some(q) = p.pull.take() {
             unsafe { let _ = ReleaseCapture(); }
             if q.on { return self.pull_drop(&q.key, x, y); }
@@ -1625,6 +1671,7 @@ impl App {
             let step = 80.0;
             // 设置窗口平滑滚过去
             if matches!(p.kind, Kind::Settings) {
+                if p.pan.is_some() { return; }
                 let to = self.glide.wheel.get().unwrap_or(p.scroll) - d as f32 / 120.0 * step;
                 return self.glide.wheel.set(Some(to.clamp(0.0, p.max)));
             }
@@ -1765,7 +1812,7 @@ impl App {
     pub fn run(&mut self, a: Act) {
         // 留在面板内的操作
         match &a {
-            Act::Vol | Act::Bright | Act::CtlSlide(_) | Act::Slide(_) | Act::PlugSlide(_) | Act::UiSlide(_) | Act::PlugGrip(_) | Act::ModGrip(_) | Act::WinMove | Act::WinSize(_) | Act::None => return,
+            Act::Vol | Act::Bright | Act::CtlSlide(_) | Act::Slide(_) | Act::PlugSlide(_) | Act::UiSlide(_) | Act::PlugGrip(_) | Act::ModGrip(_) | Act::WinMove | Act::WinSize(_) | Act::Pan(_) | Act::None => return,
             Act::Bug(k) => { crate::feedback::act(*k, &self.cfg); return self.draw_pop(); }
             Act::Update(k) => return self.update_do(*k, true),
             // 自己的更新横幅，不在系统的通知列表里
