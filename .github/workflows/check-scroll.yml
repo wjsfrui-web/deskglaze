@@ -1,0 +1,24 @@
+name: Check settings scrolling
+on:
+  push:
+    branches: [ci/settings-scroll]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: .github/test.ps1
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeskGlaze-x64
+          path: |
+            target/release/deskglaze.exe
+            dist/*.cmd
+            LICENSE
+          retention-days: 3
