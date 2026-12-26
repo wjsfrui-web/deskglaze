@@ -1507,6 +1507,7 @@ impl App {
             },
             Ev::Cancel(h) => {
                 if self.layer_mouse(h, "cancel", 0) { return; }
+                if self.is_pop(h) { if let Some(p) = &mut self.pop { p.cancel_pan(); } }
                 if self.tray_drag.as_ref().is_some_and(|d| d.cap.0 as isize == h) { self.tray_drag_cancel(); }
                 else if self.is_pop(h) && self.apps_drag_cancel(false) {}
                 else if h == self.bar.surf.hwnd.0 as isize { self.bar_lost(); }

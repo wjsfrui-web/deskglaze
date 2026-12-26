@@ -719,6 +719,7 @@ impl App {
         let drop = (1.0 - k) * 10.0;
         let view = R::new(CX, top, cw, bot - top);
         if !g.dry.get() && (k < 1.0 || self.glide.wheel.get().is_some()) { self.glide.mark(R::new(CX, top - 2.0, cw, bot - top + 3.0)); }
+        hits.push((view, Act::Pan(-1.0)));
         if k < 1.0 { g.sheer(view, k); }
         g.clip(Some(view));
         let y0 = top - p.scroll + drop;
@@ -752,7 +753,10 @@ impl App {
         if max > 0.0 {
             let vh = bot - top;
             let k = vh / (vh + max);
-            g.fill(R::new(CX + cw - 10.0, top + 2.0 + (vh * (1.0 - k) - 14.0).max(0.0) * p.scroll / max, 4.0, vh * k - 4.0), 2.0, g.track());
+            let travel = (vh * (1.0 - k) - 14.0).max(0.0);
+            let thumb = R::new(CX + cw - 10.0, top + 2.0 + travel * p.scroll / max, 4.0, vh * k - 4.0);
+            g.fill(thumb, 2.0, g.track());
+            if travel > 0.0 { hits.push((thumb.inset(-5.0), Act::Pan(max / travel))); }
         }
         // 四边和四角：拖动调大小
         if !p.zoom {
